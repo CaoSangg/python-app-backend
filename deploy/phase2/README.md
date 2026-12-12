@@ -24,7 +24,7 @@ Gán `REGISTRY_DIGEST` từ kết quả inspect, xác minh lại bằng pull the
 Chạy từ gốc repo với Python 3.12 và thư mục output mới bên ngoài repo. Mọi biến trong lệnh lấy từ handover đã duyệt, riêng `RELEASE_ID` là ID duy nhất cho lần chạy migration.
 
 - `IMAGE_REPO` dùng FQDN của Harbor, có thể kèm port từ `1` đến `65535`. Ví dụ offline là `harbor.example.invalid:8443/lab/song-management`. `REGISTRY_DIGEST` phải có dạng `sha256:` theo sau bởi 64 ký tự hex thường.
-- `WORKER_LABEL` dùng dạng `key=value` với value khác rỗng. Có thể dùng key đầy đủ như `node-role.kubernetes.io/worker=worker` nếu nó khớp label thật của Worker.
+- `WORKER_LABEL` dùng dạng `key=value` với value khác rỗng. Theo TV1 V6, dùng `WORKER_LABEL=devops-2tier.local/role=worker`; Job và Deployment sẽ có `nodeSelector` là `devops-2tier.local/role: worker`. Xác nhận label trên Worker thực trước khi triển khai. CLI vẫn chấp nhận các label hợp lệ khác, kể cả `node-role.kubernetes.io/worker=worker` nếu quản trị viên đã gán label đó.
 - `RELEASE_ID` là nhãn DNS chữ thường, dài tối đa 50 ký tự. `INGRESS_HOST` là FQDN, bỏ scheme, port và path.
 
 ```sh
@@ -35,11 +35,15 @@ python deploy/phase2/render.py --output "$RENDER_DIR" --namespace "$NAMESPACE" \
 kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" "$RENDER_DIR"
 ```
 
-Chạy test hồi quy của renderer từ gốc repo trong virtualenv đã cài Pytest:
+Chạy test hồi quy từ gốc repo trong virtualenv Python 3.12. Dependencies kiểm thử riêng cho Phase 2 gồm Pytest và PyYAML; không thêm PyYAML vào runtime image:
 
 ```sh
+python -m pip install -r deploy/phase2/requirements-test.txt
 python -m pytest deploy/phase2/tests/test_render.py -p no:cacheprovider
+python -m pytest deploy/phase2/tests/test_preflight_dsn.py -p no:cacheprovider
 ```
+
+Tests TLS dùng `yaml.safe_load_all()` đọc YAML do renderer thực sự tạo, chọn đúng Job/Deployment và kiểm tra env, Secret reference, ConfigMap key, đường dẫn CA và `volumeMounts[].readOnly` dạng boolean.
 
 | Giai đoạn | YAML render | Nội dung |
 | --- | --- | --- |
@@ -59,7 +63,23 @@ Job và API dùng cùng digest và Worker selector. Cả hai chạy UID/GID `100
 | `rds-ca` | ConfigMap key `ca-bundle.pem` từ RDS CA bundle đúng region. Job và API mount chỉ đọc. |
 | Secret TLS do TV1 bàn giao | Cert/key đúng hostname Ingress. Controller và TLS termination cần được TV1 xác nhận. |
 
-`DATABASE_URL` dùng `postgresql+asyncpg://` với hostname RDS thật và mật khẩu percent-encoded. Cả hai workload đặt `PGSSLMODE=verify-full`, `PGSSLROOTCERT=/etc/rds-ca/ca-bundle.pem`. Dùng DSN không có SSL override hoặc chỉ rõ `?ssl=verify-full`. `asyncpg` nhận CA qua biến môi trường. Không ghi DSN, token, kubeconfig hoặc manifest Secret đã render vào Git. [RDS PostgreSQL TLS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html)
+`DATABASE_URL` dùng `postgresql+asyncpg://` với hostname RDS thật và mật khẩu percent-encoded. Phương án chính và duy nhất của workload hiện tại là URL không có TLS query overrides, kết hợp `PGSSLMODE=verify-full` và `PGSSLROOTCERT=/etc/rds-ca/ca-bundle.pem`. `asyncpg==0.31.0` đọc hai biến môi trường này để xác minh chứng chỉ, hostname và dùng CA bundle đã mount. [Source asyncpg 0.31.0](https://github.com/MagicStack/asyncpg/blob/v0.31.0/asyncpg/connect_utils.py)
+
+Trong DSN native truyền trực tiếp cho asyncpg, tên tham số là `sslmode`, ví dụ `sslmode=verify-full`. Đây không phải hướng dẫn thêm query vào `DATABASE_URL` của ứng dụng: SQLAlchemy chuyển query thành keyword arguments cho asyncpg, không truyền nguyên URL dưới dạng DSN native. Giữ cấu hình TLS qua environment như templates hiện tại. [SQLAlchemy asyncpg dialect](https://github.com/sqlalchemy/sqlalchemy/blob/rel_2_0_58/lib/sqlalchemy/dialects/postgresql/asyncpg.py)
+
+Không ghi DSN, token, kubeconfig hoặc manifest Secret đã render vào Git. [RDS PostgreSQL TLS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html)
+
+### DSN preflight offline
+
+Sau khi hệ thống cấp secrets đã đưa `DATABASE_URL`, `PGSSLMODE` và `PGSSLROOTCERT` vào môi trường của tiến trình kiểm tra được duyệt, chạy lệnh sau riêng cho cấu hình migrator và app. Không truyền DSN qua command-line:
+
+```sh
+python deploy/phase2/preflight_dsn.py
+```
+
+Preflight không kết nối mạng, không đọc Secret Kubernetes hoặc file CA, không in URL/password. Exit `0` khi cấu hình đúng contract; exit `1` với thông báo chỉ tên cấu hình nếu thiếu/sai. Nó từ chối mọi TLS query override, kể cả `sslmode=disable`, `sslmode=prefer`, tham số trùng lặp và tên percent-encoded; đồng thời yêu cầu hai biến môi trường đúng giá trị trên.
+
+Đây là bước kiểm tra thủ công trước bootstrap, chưa được gắn tự động vào entrypoint của Job/API. PASS chỉ xác nhận cấu hình được cung cấp cho tiến trình kiểm tra. Nó không chứng minh Secret đã triển khai giống đầu vào, CA bundle hợp lệ hoặc kết nối RDS thực tế xác minh TLS thành công.
 
 Sau khi có phê duyệt và đúng context, tạo namespace và nhờ hệ thống cấp secrets được duyệt cung cấp objects trên. Nếu nhóm dùng file ngắn hạn để bootstrap, ví dụ dưới đây tránh đưa giá trị secret vào dòng lệnh. File DSN phải chứa đúng giá trị, không thêm newline. Không dùng bước này để thay secret đã tồn tại.
 
