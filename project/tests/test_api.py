@@ -22,7 +22,9 @@ def database(monkeypatch):
     session = MagicMock(spec=AsyncSession)
     session.__aenter__.return_value = session
     session_factory = Mock(return_value=session)
-    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://user:password@localhost/test")
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql+asyncpg://user:password@localhost/test"
+    )
     monkeypatch.setattr(db, "create_async_engine", Mock(return_value=engine))
     monkeypatch.setattr(db, "async_sessionmaker", Mock(return_value=session_factory))
     return engine, connection, session
@@ -47,7 +49,9 @@ def test_create_song(client, database, song):
         session.add.call_args.args[0].id = song.id
 
     session.commit.side_effect = assign_id
-    response = client.post("/songs", json={"name": " Midnight Fit ", "artist": "Mogwai", "year": "2021"})
+    response = client.post(
+        "/songs", json={"name": " Midnight Fit ", "artist": "Mogwai", "year": "2021"}
+    )
 
     assert response.status_code == 201
     assert response.json() == song.model_dump()
@@ -158,7 +162,9 @@ def test_invalid_song_id(client, database, song_id):
 
 def test_db_write_failure(client, database, caplog):
     session = database[2]
-    session.commit.side_effect = OperationalError("INSERT", {"credential": "secret"}, OSError())
+    session.commit.side_effect = OperationalError(
+        "INSERT", {"credential": "secret"}, OSError()
+    )
 
     response = client.post("/songs", json={"name": "Song", "artist": "Artist"})
 
@@ -192,7 +198,9 @@ def test_readiness_queries_postgresql(client, database):
     engine.connect.return_value.__aexit__.assert_awaited_once()
 
 
-@pytest.mark.parametrize("error_type", [OSError, InvalidPasswordError, InterfaceError, TimeoutError])
+@pytest.mark.parametrize(
+    "error_type", [OSError, InvalidPasswordError, InterfaceError, TimeoutError]
+)
 def test_readiness_returns_sanitized_503(client, database, caplog, error_type):
     engine, _, _ = database
     secret = "postgresql+asyncpg://username:secret@internal/test"
@@ -233,5 +241,7 @@ def test_ping_and_swagger(client):
     schema = client.get("/openapi.json").json()
     assert set(schema["paths"]["/songs"]) == {"get", "post"}
     assert set(schema["paths"]["/songs/{song_id}"]) == {"get", "put", "delete"}
-    assert {"201", "422", "500", "503"} <= set(schema["paths"]["/songs"]["post"]["responses"])
+    assert {"201", "422", "500", "503"} <= set(
+        schema["paths"]["/songs"]["post"]["responses"]
+    )
     assert "503" in schema["paths"]["/health/ready"]["get"]["responses"]

@@ -45,4 +45,6 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
             yield session
     except DATABASE_ERRORS as exc:
         logger.error("Database operation failed (%s)", type(exc).__name__)
-        raise HTTPException(status_code=500, detail="Database operation failed") from None
+        raise HTTPException(
+            status_code=500, detail="Database operation failed"
+        ) from None

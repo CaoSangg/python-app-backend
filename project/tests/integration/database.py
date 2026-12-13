@@ -16,7 +16,9 @@ class UnsafeTestDatabase(RuntimeError):
 
 def require_test_database_url(value: str | URL | None) -> URL:
     if not value:
-        raise UnsafeTestDatabase("Set TEST_DATABASE_URL to the dedicated integration test database")
+        raise UnsafeTestDatabase(
+            "Set TEST_DATABASE_URL to the dedicated integration test database"
+        )
 
     try:
         url = make_url(value)
@@ -31,25 +33,34 @@ def require_test_database_url(value: str | URL | None) -> URL:
         or not url.password
         or url.query
     ):
-        raise UnsafeTestDatabase("TEST_DATABASE_URL must target the dedicated test database and role without URL options")
+        raise UnsafeTestDatabase(
+            "TEST_DATABASE_URL must target the dedicated test database and role "
+            "without URL options"
+        )
     return url
 
 
 def verify_test_connection(connection, _connection_record) -> None:
     cursor = connection.cursor()
     try:
-        cursor.execute("SELECT current_database(), current_user, current_setting('cluster_name')")
+        cursor.execute(
+            "SELECT current_database(), current_user, current_setting('cluster_name')"
+        )
         identity = cursor.fetchone()
     finally:
         cursor.close()
         connection.rollback()
 
     if identity != (TEST_DATABASE, TEST_ROLE, TEST_CLUSTER):
-        raise UnsafeTestDatabase("Connected PostgreSQL server is not the dedicated integration test database")
+        raise UnsafeTestDatabase(
+            "Connected PostgreSQL server is not the dedicated integration test database"
+        )
 
 
 def create_test_engine(database_url: str | URL, **options) -> AsyncEngine:
-    engine = create_async_engine(require_test_database_url(database_url), poolclass=NullPool, **options)
+    engine = create_async_engine(
+        require_test_database_url(database_url), poolclass=NullPool, **options
+    )
     # Check each actual connection before requests or fixtures can execute write SQL.
     event.listen(engine.sync_engine, "connect", verify_test_connection)
     return engine

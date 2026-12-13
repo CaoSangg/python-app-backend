@@ -10,17 +10,37 @@ DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 DNS_NAME = rf"{DNS_LABEL}(?:\.{DNS_LABEL})*"
 LABEL_PART = r"[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?"
 REPO_PART = r"[a-z0-9]+(?:[._-][a-z0-9]+)*"
-IMAGE = rf"{DNS_LABEL}(?:\.{DNS_LABEL})+(?::(?P<port>[1-9][0-9]{{0,4}}))?/{REPO_PART}(?:/{REPO_PART})+@sha256:[0-9a-f]{{64}}"
+IMAGE = (
+    rf"{DNS_LABEL}(?:\.{DNS_LABEL})+(?::(?P<port>[1-9][0-9]{{0,4}}))?"
+    rf"/{REPO_PART}(?:/{REPO_PART})+@sha256:[0-9a-f]{{64}}"
+)
 TEMPLATES = Path(__file__).with_name("templates")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True, help="New directory for the three rendered YAML files")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        required=True,
+        help="New directory for the three rendered YAML files",
+    )
     parser.add_argument("--namespace", default="song-management")
-    parser.add_argument("--release-id", required=True, help="Unique DNS label for this migration attempt (max 50 characters)")
-    parser.add_argument("--image", required=True, help="Harbor FQDN[:port]/project/repository@sha256:digest (port 1–65535)")
-    parser.add_argument("--worker-label", required=True, help="Verified Worker node label in key=value form with a non-empty value")
+    parser.add_argument(
+        "--release-id",
+        required=True,
+        help="Unique DNS label for this migration attempt (max 50 characters)",
+    )
+    parser.add_argument(
+        "--image",
+        required=True,
+        help="Harbor FQDN[:port]/project/repository@sha256:digest (port 1–65535)",
+    )
+    parser.add_argument(
+        "--worker-label",
+        required=True,
+        help="Verified Worker node label in key=value form with a non-empty value",
+    )
     parser.add_argument("--ingress-class", required=True)
     parser.add_argument("--host", required=True)
     parser.add_argument("--tls-secret", required=True)
@@ -51,7 +71,10 @@ def main() -> None:
         or ("/" in key and len(key.split("/")[0]) > 253)
         or not re.fullmatch(LABEL_PART, value)
     ):
-        parser.error("--worker-label must be a Kubernetes label in key=value form with a non-empty value")
+        parser.error(
+            "--worker-label must be a Kubernetes label in key=value form "
+            "with a non-empty value"
+        )
 
     values = {
         "namespace": args.namespace,
