@@ -1,0 +1,105 @@
+name: Quality gates
+
+on:
+  workflow_call:
+    secrets:
+      SONAR_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install flake8==7.3.0 black==25.12.0
+      - run: python -m flake8 --max-line-length=88 --extend-ignore=E203,W503 project
+      - if: ${{ !cancelled() }}
+        run: python -m black --check project
+
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r project/requirements-test.txt
+      - name: Run unit and integration tests against isolated PostgreSQL 16
+        working-directory: project
+        run: |
+          set -euo pipefail
+          export POSTGRES_PASSWORD
+          POSTGRES_PASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          db=$(docker run -d --rm --tmpfs /var/lib/postgresql/data \
+            -e POSTGRES_USER=songs_test_runner -e POSTGRES_PASSWORD -e POSTGRES_DB=songs_test_db \
+            -p 127.0.0.1::5432 postgres:16-alpine postgres -c cluster_name=song_management_integration)
+          trap 'docker stop "$db" >/dev/null' EXIT
+          timeout 60 bash -c 'until docker exec "$1" pg_isready -h 127.0.0.1 -U songs_test_runner -d songs_test_db; do sleep 1; done' _ "$db"
+          port=$(docker port "$db" 5432/tcp | cut -d: -f2)
+          export TEST_DATABASE_URL="postgresql+asyncpg://songs_test_runner:$POSTGRES_PASSWORD@127.0.0.1:$port/songs_test_db"
+          python -m pytest tests/ --tb=short --cov=app --cov-branch --cov-report=term --cov-report=xml:../coverage.xml --cov-fail-under=80
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ github.sha }}
+          path: coverage.xml
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  filesystem:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: bash .github/scripts/install-tools.sh trivy
+      - name: Scan all secret severities
+        run: trivy fs --scanners secret --exit-code 1 .
+      - name: Block critical vulnerabilities and misconfigurations
+        if: ${{ !cancelled() }}
+        run: trivy fs --scanners vuln,misconfig --severity CRITICAL --exit-code 1 .
+
+  sonar:
+    needs: tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-${{ github.sha }}
+      - name: Require scanner configuration and coverage
+        env:
+          ORG: ${{ vars.SONAR_ORGANIZATION }}
+          KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          test -s coverage.xml
+          test -n "$SONAR_TOKEN"
+          [[ "$ORG" =~ ^[A-Za-z0-9_.-]+$ && "$KEY" =~ ^[A-Za-z0-9_.:-]+$ ]]
+      - uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >-
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.scm.revision=${{ github.sha }}
+            -Dsonar.qualitygate.wait=true
