@@ -103,3 +103,59 @@ Git baseline IaC đã xác minh; không còn dependency về Git ancestry hoặc
 5. Gate 2 acceptance evidence và nghiệm thu chung với TV1: **NOT VERIFIED**, các tiêu chí A08–A13 vẫn **BLOCKED / NOT VERIFIED**.
 
 Review manifests và vị trí repo trước. Khi đã có handover và được phép, xác minh TLS/pull, thu registry digest, render lại với giá trị thật, rồi chạy Migration Job trước workload. Nghiệm thu A11–A13 theo [kịch bản smoke](docs/phase2/09-app-smoke.md) và đối chiếu A08–A10 với TV1. Gate 2 cần bằng chứng runtime và xác nhận chung, gồm kết nối RDS xác minh TLS thành công. **Offline tests PASS không chứng minh kết nối RDS thực tế.** Tooling, Git và test trong lần này không xác lập quyền triển khai AWS, Harbor hoặc K3s thật.
+
+## I. Batch TV2-1 v2 Update (2026-12-13)
+
+- **Thời gian kiểm tra:** `2026-12-13T06:33+07:00` (LOCAL ONLY, working tree sạch trước khi cập nhật báo cáo).
+- **Git & Build Input Diff:** `PASS` — `HEAD` = `72b0ffd1b33cc1b074ece3cc8fa4210ad7cb44ad`; `git diff --stat 91df667ec1ad8e877b5a1cab51f1025a3891e515..HEAD -- project/ docker-compose.yml` rỗng.
+- **Phase 1 Regression:** `SKIPPED` (inputs unchanged since `91df667ec1ad8e877b5a1cab51f1025a3891e515`), tái sử dụng bằng chứng cũ (`52/52` unit, `63/63` Compose, coverage `100%`).
+- **CA Verification:** `PASS` — cả 2 file khớp SHA-256 và không chứa `PRIVATE KEY`:
+  - `D:\Project_DevOps\certificates\GATE2_HARBOR_CA.crt` (`d9d09bd7d90453eb01c6517fa076d6a0501b3acf952ac855855cf65d57477266`, 1 cert `CN=Harbor-Internal-Root-CA`, NotAfter `2027-12-12T09:45:48Z`).
+  - `D:\Project_DevOps\GATE2_RDS_CA_us-east-1.pem` (`b1711d12bae51838581281e23b6cb97b1074016873b4dafc80ed14002462dd77`, 3 certs `Amazon RDS us-east-1 Root CA`, NotAfter `2061-05-25`..`2121-05-25`).
+- **Docker Build (`linux/amd64`, full SHA):** `BLOCKED` — Docker daemon chưa chạy (`open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified`); chưa có Image ID mới cho tag `hub.54.156.15.26.nip.io/lab/song-management:72b0ffd1b33cc1b074ece3cc8fa4210ad7cb44ad`.
+- **ADR/Contract Alignment & Dry-Run Render:** `PASS` — `deploy/phase2/` khớp ADR và Gate 2 contract (không cần chỉnh sửa code; `deploy/phase2` Pytest giữ nguyên trạng thái `SKIPPED`, dùng kết quả `76/76 PASS` từ phiên trước). Dry-run `render.py` ra `%TEMP%\phase2-dryrun-tv2-1-v2` thành công.
+- **YAML Syntax Validation:** `PASS` — `yaml.safe_load_all` xác nhận 5 tài liệu (`Namespace`, `Job`, `Deployment`, `Service`, `Ingress`) hợp lệ cú pháp và khớp contract (`devops-2tier.local/role: worker`, `harbor-pull`, `traefik`, `app.13.219.24.19.nip.io`, `PGSSLMODE=verify-full`, `PGSSLROOTCERT=/etc/rds-ca/ca-bundle.pem`).
+- **K8s `1.35.10` Schema Validation:** `PASS` — `kubeconform v0.8.0 -strict -summary -kubernetes-version 1.35.10` đạt `5 resources found in 3 files - Valid: 5, Invalid: 0, Errors: 0, Skipped: 0`.
+- **Docker Harbor Trust Check (Read-Only):** `NOT CONFIGURED` — chưa có `ca.crt` tại `C:\Users\Cao Sang\.docker\certs.d\hub.54.156.15.26.nip.io\`, `C:\ProgramData\docker\certs.d\hub.54.156.15.26.nip.io\` hay WSL `/etc/docker/certs.d/hub.54.156.15.26.nip.io/`.
+- **Blocker & Bước tiếp theo:** Bật Docker Desktop để build/kiểm chứng image `linux/amd64` theo full SHA, cấu hình Harbor CA trust cục bộ trước khi vào phiên push, và chờ TV1 bàn giao runtime (Harbor account/push approval, K3s kubeconfig/TLS Secret, RDS endpoint/DSN).
+- **Batch TV2-1B (2026-12-13T06:46+07:00):**
+  - **Harbor CA Trust (`%USERPROFILE%\.docker\certs.d\hub.54.156.15.26.nip.io\ca.crt`):** `PASS` — đã tồn tại, SHA-256 khớp `d9d09bd7d90453eb01c6517fa076d6a0501b3acf952ac855855cf65d57477266`.
+  - **Docker Engine & Image Build (`linux/amd64`, full SHA `72b0ffd1b33cc1b074ece3cc8fa4210ad7cb44ad`):** `PASS` (cập nhật `2026-12-13T06:50+07:00`, Docker Engine `29.0.1 linux/x86_64`) — build thành công `hub.54.156.15.26.nip.io/lab/song-management:72b0ffd1b33cc1b074ece3cc8fa4210ad7cb44ad` (`Image ID`: `sha256:cdb942e51c8e2aa6504035306078adcb5b34060c9ca5f3a848f9d1dd6a5cf5e7`, `OS/Arch`: `linux/amd64`, `UID:GID`: `10001:10001`, `ExposedPorts`: `8000/tcp`, `Alembic head`: `750af730f01c`). Khép hoàn toàn các hạng mục chuẩn bị offline; chỉ còn chờ bàn giao runtime từ TV1 để push Harbor và triển khai K3s/RDS.
+  - **Ingress TLS Secret & `smoke.py`:** Theo `deploy/phase2/README.md` và `adr.md`, TLS Secret cho `app.13.219.24.19.nip.io` do TV1 bàn giao (tên truyền qua `--tls-secret`, dry-run dùng `song-api-tls`) hoặc TV2 tự sinh nếu được ủy quyền; `smoke.py` xác thực HTTPS qua system trust (`ssl.create_default_context()`) và `--ca-bundle <path>`, không tắt SSL verify.
+
+## J. Batch TV2-2A — Harbor Push & Manifest Handoff (2026-12-13)
+
+**PASS** cho push và bàn giao TV2. TV1 phụ trách apply qua SSM. Chưa xác minh rollout.
+
+- `TV2_INGRESS_CA.crt` PASS ở preflight trước, SHA-256 `bca5c6c1db4ca0cb07ac25ef8fdd14a92b348c13349180a217cac8730294a0fe`, không có private key. CN DevOps Phase 2 Ingress Lab CA, hết hạn 2027-03-13 03:07:05 UTC.
+- Harbor HTTPS qua Python/OpenSSL 3.0.16 với CA và SAN bắt buộc đạt HTTP 200 `healthy`. Docker login, push, logout PASS sau khi dùng token ngắn hạn lấy qua OpenSSL vì Docker lỗi x509 khi tự lấy token.
+- Tag `72b0ffd1b33cc1b074ece3cc8fa4210ad7cb44ad`. Digest push khớp header và SHA-256 nội dung OCI index đọc lại từ Harbor.
+- `hub.54.156.15.26.nip.io/lab/song-management@sha256:cdb942e51c8e2aa6504035306078adcb5b34060c9ca5f3a848f9d1dd6a5cf5e7`
+- Render ngoài Git tại `D:/Project_DevOps/handoff-tv2-2a/`. Job `song-migrate-tv2-2a-72b0ffd1-01` phải thành công trước rollout. Đối chiếu YAML với contract TV1 PASS. `kubeconform -strict -summary -kubernetes-version 1.35.10` đạt 5/5 valid, 0 invalid, 0 errors, 0 skipped.
+
+| Manifest | SHA-256 |
+|---|---|
+| `00-namespace.yaml` | `9b171b092c10da3a16265310ec24235af212915b0e24d8e4c8eeb424e9b1f8ce` |
+| `10-migration.yaml` | `73266cd12270961ee40d7bcbb7e004174d64b7a187b3082f5614aa8d698e6968` |
+| `20-workload.yaml` | `033d22044bb76fa5edd263a0f97d1943c457861febb624c1f85c1a374840e0a8` |
+
+## K. Batch TV2-2B — Live HTTPS Smoke, CRUD & Persistence (2026-12-13)
+
+**PASS** cho kiểm thử runtime TV2 qua `https://app.13.219.24.19.nip.io`. Mốc giờ UTC+7. Bằng chứng này cập nhật trạng thái lịch sử ở các mục trước.
+
+- **TV1** theo `GATE2_PLATFORM_DEPLOYMENT_REPORT.md`, `TV2_2A_DEPLOYMENT_REPORT.md` và xác nhận thay Pod. Namespace `song-management`, Job `song-migrate-tv2-2a-72b0ffd1-01` Complete, exit 0 trên Worker. PostgreSQL 16.16 `songs_db`, Alembic head `750af730f01c`. Grants exit 0, `songs_app` dùng TLS verify-full, CRUD trên `public.song`, USAGE sequence và chỉ SELECT trên ledger Alembic.
+- **Image** `hub.54.156.15.26.nip.io/lab/song-management@sha256:cdb942e51c8e2aa6504035306078adcb5b34060c9ca5f3a848f9d1dd6a5cf5e7`. TV1 đối chiếu CRI trên Pod migration và Pod API ban đầu.
+- **TV2 · 16:08:25–16:08:36**. Python OpenSSL TLS 1.3 xác minh CA và SAN với `TV2_INGRESS_CA.crt`. `smoke.py health` trả 200 và `{"status":"ok"}` cho live và ready. `crud` ID 1 đạt POST 201, GET list/item 200, PUT 200, GET cập nhật 200, DELETE 204 và GET 404. `seed` tạo ID 2 với POST 201, `check` đọc lại 200 đúng payload.
+- **TV1 · Deployment song-api**. Pod cũ `song-api-996cfffc5-wlh29` (UID `b32cb8d8-293b-408b-ab5b-490c968e6a1c`) được thay bằng `song-api-996cfffc5-pqjcx` (UID `bf371b72-abf8-4251-a641-36fc412993fc`), 1/1 Ready trên `k3s-worker`.
+- **TV2 · 16:14:17–16:14:23**. TLS 1.3, CA và SAN PASS. Live và ready đều 200, status ok. `smoke.py check --cleanup --allow-test-writes` với record ngoài Git xác nhận GET `/songs/2` 200, giữ nguyên `phase2-smoke-168ba6ab24574cf188b4afb3b622379d`, artist `Phase 2 smoke`, year 2021. DELETE 204 rồi GET 404 với `Song not found`. Đã dọn cả hai bản ghi test.
+
+| Tiêu chí | Trạng thái | Bằng chứng và phần cần bổ sung |
+|---|---|---|
+| A08 | PASS | Harbor HTTPS, CA/SAN, push và digest mục J, pull trên Worker theo TV1. Bổ sung ảnh UI Harbor cho hồ sơ nghiệm thu. |
+| A09 | PARTIAL | TV1 ghi nhận hai node Ready và ServiceLB chỉ trên Server. Cần bằng chứng SG thực tế xác nhận Worker không nhận inbound Internet. |
+| A10 | PASS | TV1 xác nhận Worker pull qua TLS trong VPC, sự kiện pull và CRI khớp digest. |
+| A11 | PASS | Job trên Worker thành công, schema và grants theo TV1. |
+| A12 | PASS | Hai probe và CRUD qua Ingress đạt đúng HTTP contract. |
+| A13 | PASS | UID Pod thay đổi, dữ liệu ID 2 giữ nguyên, cleanup xác nhận 404. |
+
+TV2 chỉ cập nhật báo cáo này. Không gọi AWS API hoặc kubectl. Cần đối chiếu bằng chứng TV1 còn thiếu trước khi chốt `REPORT_PHASE2_ACCEPTANCE.md`.
