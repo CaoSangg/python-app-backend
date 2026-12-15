@@ -53,6 +53,8 @@ jobs:
       needs.quality-gates.result == 'success'
     runs-on: ubuntu-24.04
     environment: production
+    outputs:
+      repo_digest: ${{ steps.registry.outputs.digest }}
     env:
       IMAGE_REPO: hub.54.156.15.26.nip.io/lab/song-management
       IMAGE_TAG: hub.54.156.15.26.nip.io/lab/song-management:${{ github.sha }}
@@ -114,35 +116,43 @@ jobs:
           bash .github/scripts/check-main.sh
           bash .github/scripts/push-gitops.sh
 
-  notify-telegram:
+  notify-slack:
     needs: [release-gate, quality-gates, release]
     if: always()
     runs-on: ubuntu-24.04
     environment: production
     continue-on-error: true
     steps:
-      - name: Report the original outcomes
+      - name: Send Slack release notification
         env:
-          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           SWITCH: ${{ needs.release-gate.outputs.enabled }}
           GUARD: ${{ needs.release-gate.result }}
           QUALITY: ${{ needs.quality-gates.result }}
           RELEASE: ${{ needs.release.result }}
+          REPO_DIGEST: ${{ needs.release.outputs.repo_digest }}
         run: |
-          python3 - <<'PY'
-          import json, os, sys, urllib.parse, urllib.request
-          env = os.environ
-          status = "Safe-Stop / Release Disabled" if env["SWITCH"] == "false" else "Main CD"
-          message = f"{status} {env['GITHUB_SHA']} guard={env['GUARD']} quality={env['QUALITY']} release={env['RELEASE']}"
-          print(message)
-          if not env["BOT_TOKEN"] or not env["CHAT_ID"]:
-              sys.exit("Telegram not configured")
-          body = urllib.parse.urlencode({"chat_id": env["CHAT_ID"], "text": message}).encode()
-          try:
-              with urllib.request.urlopen("https://api.telegram.org/bot" + env["BOT_TOKEN"] + "/sendMessage", body, timeout=10) as r:
-                  if not json.load(r).get("ok"):
-                      sys.exit("Telegram rejected notification")
-          except Exception:
-              sys.exit("Telegram request failed")
-          PY
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          if [[ "$SWITCH" == "false" ]]; then
+            status="Safe-Stop / Release Disabled"
+          elif [[ "$GUARD" == "success" && "$QUALITY" == "success" && "$RELEASE" == "success" ]]; then
+            status="Main CD SUCCESS"
+          else
+            status="Main CD FAILED"
+          fi
+
+          message="[${status}] ${GITHUB_REPOSITORY}"$'\n'"Commit: ${GITHUB_SHA}"$'\n'"Jobs: release-gate=${GUARD}, quality-gates=${QUALITY}, release=${RELEASE}"
+          if [[ -n "$REPO_DIGEST" ]]; then
+            message+=$'\n'"Digest: ${REPO_DIGEST}"
+          fi
+          message+=$'\n'"Run: ${run_url}"
+
+          printf '%s\n' "$message"
+
+          if [[ -z "$SLACK_WEBHOOK_URL" ]]; then
+            echo "::warning::SLACK_WEBHOOK_URL is not configured; skipping Slack notification."
+            exit 0
+          fi
+
+          jq -n --arg text "$message" '{text: $text}' | \
+            curl --fail-with-body -sS --max-time 10 -X POST -H "Content-Type: application/json" --data-binary @- "$SLACK_WEBHOOK_URL"
