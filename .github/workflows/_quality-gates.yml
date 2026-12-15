@@ -51,6 +51,21 @@ jobs:
           port=$(docker port "$db" 5432/tcp | cut -d: -f2)
           export TEST_DATABASE_URL="postgresql+asyncpg://songs_test_runner:$POSTGRES_PASSWORD@127.0.0.1:$port/songs_test_db"
           python -m pytest tests/ --tb=short --cov=app --cov-branch --cov-report=term --cov-report=xml:../coverage.xml --cov-fail-under=80
+          python - <<'PY'
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          xml_path = pathlib.Path("../coverage.xml")
+          tree = ET.parse(xml_path)
+          root = tree.getroot()
+          for source in root.findall("./sources/source"):
+              source.text = "."
+          for cls in root.findall(".//class"):
+              filename = cls.get("filename", "").replace("\\", "/").lstrip("./")
+              if not filename.startswith("project/app/"):
+                  cls.set("filename", f"project/app/{filename}")
+          tree.write(xml_path, encoding="utf-8", xml_declaration=True)
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-${{ github.sha }}
