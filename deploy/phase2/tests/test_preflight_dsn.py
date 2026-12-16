@@ -20,8 +20,11 @@ def run_preflight(**overrides):
         **overrides,
     }
     result = subprocess.run(
-        [sys.executable, str(PREFLIGHT)], env=environment,
-        capture_output=True, text=True, timeout=10,
+        [sys.executable, str(PREFLIGHT)],
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=10,
     )
     combined = result.stdout + result.stderr
     assert PASSWORD not in combined
@@ -37,19 +40,35 @@ def test_accepts_environment_tls_contract(query):
     assert "DSN preflight PASS" in result.stdout
 
 
-@pytest.mark.parametrize("query", [
-    "sslmode=disable", "sslmode=prefer", "sslmode=allow", "sslmode=require",
-    "sslmode=verify-ca", "sslmode=verify-full", "ssl=disable", "ssl=verify-full",
-    "sslrootcert=/tmp/other.pem", "sslmode=verify-full&sslmode=disable",
-    "%73slmode=disable", "SSLMODE=prefer", "sslmode=", "dsn=other", "direct_tls=false",
-])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "sslmode=disable",
+        "sslmode=prefer",
+        "sslmode=allow",
+        "sslmode=require",
+        "sslmode=verify-ca",
+        "sslmode=verify-full",
+        "ssl=disable",
+        "ssl=verify-full",
+        "sslrootcert=/tmp/other.pem",
+        "sslmode=verify-full&sslmode=disable",
+        "%73slmode=disable",
+        "SSLMODE=prefer",
+        "sslmode=",
+        "dsn=other",
+        "direct_tls=false",
+    ],
+)
 def test_rejects_dsn_tls_overrides(query):
     result = run_preflight(DATABASE_URL=DSN + "?" + query)
     assert result.returncode == 1
     assert "Remove DSN TLS overrides" in result.stderr
 
 
-@pytest.mark.parametrize("mode", ["", "disable", "prefer", "allow", "require", "verify-ca"])
+@pytest.mark.parametrize(
+    "mode", ["", "disable", "prefer", "allow", "require", "verify-ca"]
+)
 def test_requires_verify_full(mode):
     result = run_preflight(PGSSLMODE=mode)
     assert result.returncode == 1
@@ -63,12 +82,20 @@ def test_requires_contract_ca_path(path):
     assert "PGSSLROOTCERT must be /etc/rds-ca/ca-bundle.pem" in result.stderr
 
 
-@pytest.mark.parametrize("dsn", [
-    "", "not-a-url", "postgresql://db.example.invalid/songs", DSN + "\n",
-    DSN.replace("db.example.invalid", "[broken"),
-    DSN.replace("db.example.invalid", "db.example.invalid:bad"),
-    DSN + "?sslmode", DSN + "#fragment", DSN.rsplit("/", 1)[0],
-])
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        "",
+        "not-a-url",
+        "postgresql://db.example.invalid/songs",
+        DSN + "\n",
+        DSN.replace("db.example.invalid", "[broken"),
+        DSN.replace("db.example.invalid", "db.example.invalid:bad"),
+        DSN + "?sslmode",
+        DSN + "#fragment",
+        DSN.rsplit("/", 1)[0],
+    ],
+)
 def test_rejects_missing_or_malformed_dsn_without_leaking(dsn):
     result = run_preflight(DATABASE_URL=dsn)
     assert result.returncode == 1

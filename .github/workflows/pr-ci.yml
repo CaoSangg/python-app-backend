@@ -1,0 +1,33 @@
+name: PR CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality-gates:
+    uses: ./.github/workflows/_quality-gates.yml
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  build-test:
+    needs: quality-gates
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify runtime without publishing
+        run: |
+          set -euo pipefail
+          image="song-api-test:$GITHUB_SHA"
+          docker build --target runtime --platform linux/amd64 -t "$image" project
+          test "$(docker run --rm --network none "$image" id -u)" = 10001
+          test "$(docker run --rm --network none "$image" id -g)" = 10001
+          test "$(docker run --rm --network none "$image" alembic heads)" = '750af730f01c (head)'

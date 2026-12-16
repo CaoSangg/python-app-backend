@@ -2,7 +2,16 @@ import asyncio
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Path,
+    Request,
+    Response,
+    status,
+)
 from sqlalchemy import text
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -86,7 +95,9 @@ async def update_song(song_id: SongID, payload: SongCreate, session: Session):
     return song
 
 
-@songs.delete("/{song_id}", status_code=status.HTTP_204_NO_CONTENT, responses=SONG_NOT_FOUND)
+@songs.delete(
+    "/{song_id}", status_code=status.HTTP_204_NO_CONTENT, responses=SONG_NOT_FOUND
+)
 async def delete_song(song_id: SongID, session: Session):
     song = await find_song(song_id, session)
     await session.delete(song)

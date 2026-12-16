@@ -1,0 +1,158 @@
+name: Main CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-cd-prod
+  cancel-in-progress: false
+
+jobs:
+  release-gate:
+    runs-on: ubuntu-24.04
+    outputs:
+      enabled: ${{ steps.guard.outputs.enabled }}
+    steps:
+      - name: Check release switch
+        id: guard
+        env:
+          RELEASE_ENABLED: ${{ vars.RELEASE_ENABLED }}
+        run: |
+          if [[ "$RELEASE_ENABLED" != true ]]; then
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+            echo 'Safe-Stop / Release Disabled' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$GITHUB_REF" = refs/heads/main
+          echo 'enabled=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.guard.outputs.enabled == 'true'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - if: steps.guard.outputs.enabled == 'true'
+        run: bash .github/scripts/check-main.sh
+
+  quality-gates:
+    needs: release-gate
+    if: needs.release-gate.outputs.enabled == 'true'
+    uses: ./.github/workflows/_quality-gates.yml
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  release:
+    needs: [release-gate, quality-gates]
+    if: >-
+      needs.release-gate.outputs.enabled == 'true' &&
+      needs.release-gate.result == 'success' &&
+      needs.quality-gates.result == 'success'
+    runs-on: ubuntu-24.04
+    environment: production
+    outputs:
+      repo_digest: ${{ steps.registry.outputs.digest }}
+    env:
+      IMAGE_REPO: hub.54.156.15.26.nip.io/lab/song-management
+      IMAGE_TAG: hub.54.156.15.26.nip.io/lab/song-management:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: bash .github/scripts/check-main.sh
+      - run: bash .github/scripts/install-tools.sh trivy
+      - name: Trust the verified Harbor CA
+        run: |
+          ca=.github/certs/harbor-ca.crt
+          echo "d9d09bd7d90453eb01c6517fa076d6a0501b3acf952ac855855cf65d57477266  $ca" | sha256sum --check -
+          sudo install -D -m 0644 "$ca" /usr/local/share/ca-certificates/harbor-ca.crt
+          sudo install -D -m 0644 "$ca" /etc/docker/certs.d/hub.54.156.15.26.nip.io/ca.crt
+          sudo update-ca-certificates
+      - uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
+        with:
+          daemon-config: '{"features":{"containerd-snapshotter":true}}'
+      - name: Build one local runtime image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./project
+          target: runtime
+          platforms: linux/amd64
+          tags: ${{ env.IMAGE_TAG }}
+          load: true
+          push: false
+          provenance: false
+      - name: Record local OCI descriptor
+        id: artifact
+        run: |
+          digest=$(docker image inspect --format '{{.Descriptor.digest}}' "$IMAGE_TAG")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Scan local image secrets without severity filtering
+        run: trivy image --image-src docker --scanners secret --exit-code 1 "$IMAGE_TAG"
+      - name: Block critical image vulnerabilities and misconfigurations
+        run: trivy image --image-src docker --scanners vuln,misconfig --severity CRITICAL --exit-code 1 "$IMAGE_TAG"
+      - name: Verify health, publish or reuse the exact digest, then log out
+        id: registry
+        env:
+          HARBOR_PUSH_USER: ${{ secrets.HARBOR_PUSH_USER }}
+          HARBOR_PUSH_SECRET: ${{ secrets.HARBOR_PUSH_SECRET }}
+          SCANNED_DIGEST: ${{ steps.artifact.outputs.digest }}
+        run: python3 .github/scripts/publish.py
+      - name: Prepare GitOps validation
+        run: |
+          bash .github/scripts/install-tools.sh gitops
+          python3 -m venv "$RUNNER_TEMP/manifest-tools"
+          "$RUNNER_TEMP/manifest-tools/bin/pip" install PyYAML==6.0.3
+          echo "$RUNNER_TEMP/manifest-tools/bin" >> "$GITHUB_PATH"
+      - name: Validate both overlays and publish only a fast-forward
+        env:
+          REPO_DIGEST: ${{ steps.registry.outputs.digest }}
+          GITOPS_SSH_PRIVATE_KEY: ${{ secrets.GITOPS_SSH_PRIVATE_KEY }}
+        run: |
+          bash .github/scripts/check-main.sh
+          bash .github/scripts/push-gitops.sh
+
+  notify-slack:
+    needs: [release-gate, quality-gates, release]
+    if: always()
+    runs-on: ubuntu-24.04
+    environment: production
+    continue-on-error: true
+    steps:
+      - name: Send Slack release notification
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SWITCH: ${{ needs.release-gate.outputs.enabled }}
+          GUARD: ${{ needs.release-gate.result }}
+          QUALITY: ${{ needs.quality-gates.result }}
+          RELEASE: ${{ needs.release.result }}
+          REPO_DIGEST: ${{ needs.release.outputs.repo_digest }}
+        run: |
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          if [[ "$SWITCH" == "false" ]]; then
+            status="Safe-Stop / Release Disabled"
+          elif [[ "$GUARD" == "success" && "$QUALITY" == "success" && "$RELEASE" == "success" ]]; then
+            status="Main CD SUCCESS"
+          else
+            status="Main CD FAILED"
+          fi
+
+          message="[${status}] ${GITHUB_REPOSITORY}"$'\n'"Commit: ${GITHUB_SHA}"$'\n'"Jobs: release-gate=${GUARD}, quality-gates=${QUALITY}, release=${RELEASE}"
+          if [[ -n "$REPO_DIGEST" ]]; then
+            message+=$'\n'"Digest: ${REPO_DIGEST}"
+          fi
+          message+=$'\n'"Run: ${run_url}"
+
+          printf '%s\n' "$message"
+
+          if [[ -z "$SLACK_WEBHOOK_URL" ]]; then
+            echo "::warning::SLACK_WEBHOOK_URL is not configured; skipping Slack notification."
+            exit 0
+          fi
+
+          jq -n --arg text "$message" '{text: $text}' | \
+            curl --fail-with-body -sS --max-time 10 -X POST -H "Content-Type: application/json" --data-binary @- "$SLACK_WEBHOOK_URL"

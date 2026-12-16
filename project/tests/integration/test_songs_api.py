@@ -3,6 +3,7 @@ Integration Tests – Song Management API
 Chạy với PostgreSQL test riêng biệt (service 'db_test' / database 'songs_test_db').
 Không dùng mock – test toàn bộ luồng HTTP → FastAPI → SQLModel → PostgreSQL.
 """
+
 import os
 
 import pytest
@@ -12,7 +13,7 @@ from sqlmodel import SQLModel, text
 
 from app import db
 from app.main import app
-from app.models import Song
+from app.models import Song  # noqa: F401 - Register the table in SQLModel.metadata.
 from tests.integration.database import create_test_engine, require_test_database_url
 
 # -------------------------------------------------------------
@@ -24,6 +25,7 @@ TEST_DATABASE_URL = require_test_database_url(os.getenv("TEST_DATABASE_URL"))
 # =============================================================
 # Database Fixtures (Chỉ chạy trên database test)
 # =============================================================
+
 
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
 async def test_schema():
@@ -44,12 +46,13 @@ async def test_schema():
 @pytest_asyncio.fixture
 async def client(monkeypatch):
     """HTTP client riêng cho từng test với lifespan context trong cùng event loop."""
-    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL.render_as_string(hide_password=False))
+    monkeypatch.setenv(
+        "DATABASE_URL", TEST_DATABASE_URL.render_as_string(hide_password=False)
+    )
     monkeypatch.setattr(db, "create_async_engine", create_test_engine)
     async with app.router.lifespan_context(app):
         async with AsyncClient(
-            transport=ASGITransport(app=app),
-            base_url="http://test"
+            transport=ASGITransport(app=app), base_url="http://test"
         ) as ac:
             yield ac
 
@@ -64,6 +67,7 @@ async def clean_songs_table(test_schema):
 # =============================================================
 # Test: Healthcheck & Basic Connectivity
 # =============================================================
+
 
 @pytest.mark.asyncio
 async def test_ping_returns_pong(client):
@@ -100,6 +104,7 @@ async def test_docs_accessible(client):
 # Test: GET /songs
 # =============================================================
 
+
 @pytest.mark.asyncio
 async def test_get_songs_empty(client):
     """GET /songs trả về [] khi DB test trống."""
@@ -111,8 +116,12 @@ async def test_get_songs_empty(client):
 @pytest.mark.asyncio
 async def test_get_songs_returns_list(client):
     """GET /songs trả về list sau khi có dữ liệu trong test DB."""
-    await client.post("/songs", json={"name": "Song A", "artist": "Artist A", "year": 2020})
-    await client.post("/songs", json={"name": "Song B", "artist": "Artist B", "year": 2021})
+    await client.post(
+        "/songs", json={"name": "Song A", "artist": "Artist A", "year": 2020}
+    )
+    await client.post(
+        "/songs", json={"name": "Song B", "artist": "Artist B", "year": 2021}
+    )
 
     response = await client.get("/songs")
     assert response.status_code == 200
@@ -126,6 +135,7 @@ async def test_get_songs_returns_list(client):
 # =============================================================
 # Test: POST /songs
 # =============================================================
+
 
 @pytest.mark.asyncio
 async def test_create_song_success(client):
@@ -165,8 +175,12 @@ async def test_create_song_missing_required_field(client):
 @pytest.mark.asyncio
 async def test_create_multiple_songs_have_unique_ids(client):
     """Mỗi bài hát tạo ra phải có id duy nhất (auto-increment)."""
-    r1 = await client.post("/songs", json={"name": "Song 1", "artist": "A", "year": 2001})
-    r2 = await client.post("/songs", json={"name": "Song 2", "artist": "B", "year": 2002})
+    r1 = await client.post(
+        "/songs", json={"name": "Song 1", "artist": "A", "year": 2001}
+    )
+    r2 = await client.post(
+        "/songs", json={"name": "Song 2", "artist": "B", "year": 2002}
+    )
 
     assert r1.status_code == 201
     assert r2.status_code == 201
@@ -176,6 +190,7 @@ async def test_create_multiple_songs_have_unique_ids(client):
 # =============================================================
 # Test: CRUD Full Flow (Integration)
 # =============================================================
+
 
 @pytest.mark.asyncio
 async def test_crud_full_flow(client):
@@ -192,7 +207,10 @@ async def test_crud_full_flow(client):
     assert get_resp.json()["name"] == "Chay Ngay Di"
 
     # UPDATE (PUT)
-    update_resp = await client.put(f"/songs/{song_id}", json={"name": "Chay Ngay Di Remix", "artist": "Son Tung MTP", "year": 2018})
+    update_resp = await client.put(
+        f"/songs/{song_id}",
+        json={"name": "Chay Ngay Di Remix", "artist": "Son Tung MTP", "year": 2018},
+    )
     assert update_resp.status_code == 200
     assert update_resp.json()["name"] == "Chay Ngay Di Remix"
 

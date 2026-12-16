@@ -5,13 +5,13 @@ from logging.config import fileConfig
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlmodel import SQLModel                       # NEW
+from sqlmodel import SQLModel  # NEW
 
 
 from alembic import context
 from alembic.util import CommandError
 
-from app.models import Song                         # NEW
+from app.models import Song  # noqa: F401 - Register the table in SQLModel.metadata.
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -26,7 +26,7 @@ if config.config_file_name is not None:
 # for 'autogenerate' support
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
-target_metadata = SQLModel.metadata             # UPDATED
+target_metadata = SQLModel.metadata  # UPDATED
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
