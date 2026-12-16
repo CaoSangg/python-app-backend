@@ -98,8 +98,8 @@ jobs:
       - name: Verify health, publish or reuse the exact digest, then log out
         id: registry
         env:
-          HARBOR_PUSH_USER: ${{ secrets.HARBOR_PUSH_USER }}
-          HARBOR_PUSH_SECRET: ${{ secrets.HARBOR_PUSH_SECRET }}
+          HARBOR_PUSH_USER: ${{ secrets.HARBOR_ROBOT_USER }}
+          HARBOR_PUSH_SECRET: ${{ secrets.HARBOR_ROBOT_SECRET }}
           SCANNED_DIGEST: ${{ steps.artifact.outputs.digest }}
         run: python3 .github/scripts/publish.py
       - name: Prepare GitOps validation
