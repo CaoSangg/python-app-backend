@@ -245,3 +245,32 @@ def test_ping_and_swagger(client):
         schema["paths"]["/songs"]["post"]["responses"]
     )
     assert "503" in schema["paths"]["/health/ready"]["get"]["responses"]
+    assert "/metrics" not in schema["paths"]
+
+
+def test_metrics_endpoint_and_exclusions(client, database, song):
+    session = database[2]
+    result = Mock()
+    result.all.return_value = [song]
+    session.exec.return_value = result
+    session.get.return_value = None
+
+    assert client.get("/songs").status_code == 200
+    assert client.get("/songs/999999").status_code == 404
+    assert client.get("/health/live").status_code == 200
+    assert client.get("/health/ready").status_code == 200
+    assert client.get("/ping").status_code == 200
+
+    metrics_response = client.get("/metrics")
+    body = metrics_response.text
+
+    assert metrics_response.status_code == 200
+    assert "text/plain" in metrics_response.headers["content-type"]
+    assert "http_requests_total" in body
+    assert "http_request_duration_seconds" in body
+    assert 'handler="/songs"' in body and 'status="200"' in body
+    assert 'handler="/songs/{song_id}"' in body and 'status="404"' in body
+    assert 'status="2xx"' not in body
+    assert 'status="4xx"' not in body
+    for excluded in ("/metrics", "/health/live", "/health/ready", "/ping"):
+        assert f'handler="{excluded}"' not in body

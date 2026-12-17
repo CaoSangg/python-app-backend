@@ -12,6 +12,7 @@ from fastapi import (
     Response,
     status,
 )
+from prometheus_fastapi_instrumentator import Instrumentator
 from sqlalchemy import text
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -106,3 +107,13 @@ async def delete_song(song_id: SongID, session: Session):
 
 
 app.include_router(songs)
+
+Instrumentator(
+    should_group_status_codes=False,
+    excluded_handlers=[
+        r"^/metrics$",
+        r"^/health/live$",
+        r"^/health/ready$",
+        r"^/ping$",
+    ],
+).instrument(app).expose(app, endpoint="/metrics", include_in_schema=False)

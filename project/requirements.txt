@@ -1,6 +1,7 @@
 alembic==1.20.1
 asyncpg==0.31.0
 fastapi==0.135.1
+prometheus-fastapi-instrumentator==8.1.1
 sqlalchemy[asyncio]==2.0.58
 sqlmodel==0.0.41
 uvicorn==0.22.0
