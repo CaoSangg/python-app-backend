@@ -25,6 +25,7 @@ TYPES = ", ".join(
         "application/vnd.docker.distribution.manifest.v2+json",
     ]
 )
+ABSENCE_CODES = frozenset({"MANIFEST_UNKNOWN", "NOT_FOUND", "NAME_UNKNOWN"})
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -61,11 +62,30 @@ def registry_digest(opener, token, ref):
         response = opener.open(request, timeout=20)
     except HTTPError as error:
         if error.code != 404:
-            raise
-        errors = json.load(error).get("errors", [])
+            raise SystemExit(
+                f"Registry manifest check failed (http={error.code}), GitOps unchanged"
+            ) from None
+        try:
+            payload = json.load(error)
+        except ValueError:
+            raise SystemExit(
+                "Registry did not confirm tag absence (http=404, non-JSON body)"
+            ) from None
+        errors = payload.get("errors", []) if isinstance(payload, dict) else []
+        is_absent = (
+            isinstance(errors, list)
+            and len(errors) == 1
+            and isinstance(errors[0], dict)
+            and errors[0].get("code") in ABSENCE_CODES
+        )
+        codes = (
+            [e.get("code") for e in errors if isinstance(e, dict)]
+            if isinstance(errors, list)
+            else []
+        )
         require(
-            len(errors) == 1 and errors[0].get("code") == "MANIFEST_UNKNOWN",
-            "Registry did not confirm tag absence",
+            is_absent,
+            f"Registry did not confirm tag absence (http=404, codes={codes})",
         )
         return None
     with response:
