@@ -4,7 +4,7 @@ umask 077
 test -n "$GITOPS_SSH_PRIVATE_KEY"
 work=$(mktemp -d "$RUNNER_TEMP/song-gitops.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-printf '%s\n' "$GITOPS_SSH_PRIVATE_KEY" > "$work/key"
+printf '%s\n' "$GITOPS_SSH_PRIVATE_KEY" | tr -d '\r' > "$work/key"
 unset GITOPS_SSH_PRIVATE_KEY
 export GIT_SSH_COMMAND="ssh -F /dev/null -i $work/key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile=$GITHUB_WORKSPACE/.github/certs/github_known_hosts -o GlobalKnownHostsFile=/dev/null"
 repo="$work/repo"
