@@ -40,6 +40,11 @@ async def pong():
     return {"ping": "pong!"}
 
 
+@app.get("/version")
+async def version() -> dict[str, str]:
+    return {"service": "song-api", "version": "1.1.0"}
+
+
 @app.get("/health/live")
 async def liveness() -> dict[str, str]:
     return {"status": "ok"}
