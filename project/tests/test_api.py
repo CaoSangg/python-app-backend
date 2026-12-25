@@ -274,3 +274,10 @@ def test_metrics_endpoint_and_exclusions(client, database, song):
     assert 'status="4xx"' not in body
     for excluded in ("/metrics", "/health/live", "/health/ready", "/ping"):
         assert f'handler="{excluded}"' not in body
+
+
+def test_version_returns_service_metadata(client):
+    response = client.get("/version")
+
+    assert response.status_code == 200
+    assert response.json() == {"service": "song-api", "version": "1.1.0"}
